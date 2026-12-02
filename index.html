@@ -416,7 +416,7 @@ details summary{cursor:pointer;font-weight:500}
       <div class="tile"><span class="k">จำนวนรายการ</span><span class="v num" id="iCnt">0</span></div>
       <div class="tile"><span class="k">เฉลี่ยต่อเดือน (ปีนี้)</span><span class="v num" id="iAvg">0</span></div>
     </div>
-    <div class="panel srch"><input type="search" id="iSearch" placeholder="🔍 ค้นหารายรับทุกปี เช่น หมวด ชื่อของ ร้าน บัญชี" aria-label="ค้นหารายรับ" autocomplete="off"><div id="iSearchOut"></div></div>
+    <div class="panel srch"><input type="search" id="iSearch" placeholder="🔍 ค้นหารายรับทุกปี เช่น หมวด ชื่อของ ร้าน บัญชี ราคา" aria-label="ค้นหารายรับ" autocomplete="off"><div id="iSearchOut"></div></div>
     <div class="grid2">
       <div class="panel"><h2>รายรับตามหมวด</h2><div id="iPie"></div></div>
       <div class="panel"><h2>รับเงินทาง</h2><div id="iPiePay"></div></div>
@@ -432,7 +432,7 @@ details summary{cursor:pointer;font-weight:500}
       <div class="tile"><span class="k">ไม่รวม Muan</span><span class="v num" id="eNoShop">0</span></div>
       <div class="tile"><span class="k">ผ่อนที่ถึงกำหนดในช่วงนี้</span><span class="v num" id="eInst">0</span></div>
     </div>
-    <div class="panel srch"><input type="search" id="eSearch" placeholder="🔍 ค้นหารายจ่ายทุกปี เช่น หมวด ชื่อของ ร้าน บัญชี" aria-label="ค้นหารายจ่าย" autocomplete="off"><div id="eSearchOut"></div></div>
+    <div class="panel srch"><input type="search" id="eSearch" placeholder="🔍 ค้นหารายจ่ายทุกปี เช่น หมวด ชื่อของ ร้าน บัญชี ราคา" aria-label="ค้นหารายจ่าย" autocomplete="off"><div id="eSearchOut"></div></div>
     <div class="grid2">
       <div class="panel"><h2>รายจ่ายตามหมวด</h2><div id="ePie"></div></div>
       <div class="panel"><h2>จ่ายด้วยอะไร</h2><div id="ePiePay"></div></div>
@@ -1188,15 +1188,21 @@ function makeDraggable(block, grp, key, save){
   block.addEventListener("contextmenu", ev => ev.preventDefault());
 }
 // Search every entry of this kind, all years: each word typed must appear in the category, detail, shop,
-// account or other text of the entry. Shows a count, total, what was bought most, then the entries.
+// account or other text of the entry, or be its price. Shows a count, total, what was bought most, then the entries.
 const srchPick = {income: "", expense: ""}, srchQ = {income: "", expense: ""};
 function renderSearch(kind){
   const k = kind === "income" ? "i" : "e", q = thaiFold($(k + "Search").value).trim().toLowerCase(), out = $(k + "SearchOut");
   out.textContent = ""; if (!q){ srchPick[kind] = ""; return; }
   if (srchQ[kind] !== q){ srchQ[kind] = q; srchPick[kind] = ""; }
-  const words = q.split(/\s+/);
+  const words = q.split(/\s+/).filter((w, i, ws) => ws.length < 2 || !/^(บาท|฿)$/.test(w));
   const hay = e => [e.name, e.note, e.shop, e.biz, e.account, e.pay, e.group, e.payer, e.unit, memoOf(e)].filter(Boolean).map(thaiFold).join(" ").toLowerCase();
-  const hits = entries.filter(e => e.kind === kind && (h => words.every(w => h.includes(w)))(hay(e)));
+  // a word that is a number (39, 39.00, 1,952.39, ฿39) also matches the entry's amount, price before discount or
+  // unit price: with no decimals it matches the whole-baht part (39 finds 39.00 and 39.50), with decimals the exact price (39.00 only)
+  const numOf = w => { const t = w.replace(/^฿|บาท$|฿$/g, "").replace(/,/g, ""); return /^\d+(\.\d*)?$|^\.\d+$/.test(t) ? {v: Number(t), dec: t.includes(".")} : null; };
+  const prices = e => { const a = Number(e.amount) || 0, q = Number(e.qty) > 0 ? Number(e.qty) : 0, gross = c2(a + (Number(e.disc) || 0) + (Number(e.itemDisc) || 0));
+    return [a, gross, Number(e.unitPrice) || 0, q ? c2(a / q) : 0, q ? c2(gross / q) : 0].filter(x => x > 0); };
+  const priceHit = (e, n) => prices(e).some(x => n.dec ? Math.abs(x - n.v) < 0.005 : Math.floor(x + 1e-9) === Math.floor(n.v));
+  const hits = entries.filter(e => e.kind === kind && (h => words.every(w => { const n = numOf(w); return h.includes(w) || (n && priceHit(e, n)); }))(hay(e)));
   const total = c2(hits.reduce((a, e) => a + (Number(e.amount) || 0), 0));
   out.append(el("p", "hint srch-sum", hits.length ? `พบ ${hits.length} รายการ · รวม ${fmt(total)} บาท${hits.length ? ` · ${thaiDate(hits.reduce((a, e) => e.date < a ? e.date : a, hits[0].date))} ถึง ${thaiDate(hits.reduce((a, e) => e.date > a ? e.date : a, hits[0].date))}` : ""}` : "ไม่พบรายการที่ตรงกับคำค้น"));
   if (!hits.length) return;
