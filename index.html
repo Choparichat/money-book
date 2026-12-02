@@ -836,10 +836,18 @@ const fmt = n => (Number(n)||0).toLocaleString("th-TH",{minimumFractionDigits:2,
 const SIZE_BASE = {ml: ["ml", 1], l: ["ml", 1000], g: ["g", 1], kg: ["g", 1000], "ชิ้น": ["ชิ้น", 1], "ฟอง": ["ฟอง", 1]};
 // A size typed on the entry, else the one remembered for that item (settings, synced; works for sheet rows too).
 function sizeOf(e){
-  const z = sizeRaw(e);
+  const z = sizeRaw(e), u = unitOf(e);
   // counted in the same unit as the amount bought (10 ฟอง × 4.70 with a size of 10 ฟอง): the size says nothing new
-  return z && e.unit && z.unit === e.unit ? null : z;
+  return z && u && z.unit === u ? null : z;
 }
+// Per-item settings set on the shop's item list (ชาไทย ตรามือ 200g → always "ซอง", 200 g each):
+// every purchase of that item is shown and priced with them, whatever unit or size was typed on it.
+const specOf = n => { const s = (settings.itemSpec || {})[String(n || "").trim()]; return s && (s.unit || s.size > 0) ? s : null; };
+const unitOf = e => (e && specOf(e.note) || {}).unit || (e && e.unit) || "";
+const withSpec = e => {
+  const s = e && specOf(e.note); if (!s) return e;
+  return {...e, ...(s.unit ? {unit: s.unit} : {}), ...(s.size > 0 ? {size: s.size, sizeUnit: s.sizeUnit || "g"} : {})};
+};
 // sizes are per shop: the same item from another shop can come in another pack (a bag of ice is not a sack)
 const SHOP_SEP = "\t";
 let sizeIdxCache = null, sizeIdxKey = null;
@@ -860,6 +868,8 @@ function sizeIdx(){
 // a size belongs to the product (Dreamy 1000g is 1000g at any shop), so it carries over to another shop,
 // unless that shop sells the item by another unit (a bag of ice at one shop, a 20 kg sack at another).
 function sizeRaw(e){
+  const sp = specOf(e.note);
+  if (sp && sp.size > 0) return {size: sp.size, unit: sp.sizeUnit || "g"};
   if (Number(e.size) > 0) return {size: Number(e.size), unit: e.sizeUnit || "ml"};
   const k = (e.note || "").trim(), all = settings.itemSizes || {};
   if (!k) return null;
@@ -888,6 +898,7 @@ function rememberSizes(list){
   if (changed) store.setSetting("itemSizes", m);
 }
 function costPer(e){
+  e = withSpec(e);
   const z = sizeRaw(e); if (!z) return null;
   const s = z.size, b = SIZE_BASE[z.unit], a = Number(e.amount);
   if (!(s > 0) || !b || !(a > 0)) return null;
@@ -1420,7 +1431,7 @@ function entryItem(e, inBill){
     if (bar){ it.classList.add("hascat"); it.style.setProperty("--cat", cssHex(bar)); }
     if (e.kind !== "saving" && e.note && e.name) tags.push({cat: e.name});
     if (bizOf(e) !== PERSONAL && page !== "shop") tags.push(bizOf(e));
-    if (e.qty) tags.push(`${e.qty}${e.unit ? " " + e.unit : ""}${e.unitPrice ? " × " + fmt(e.unitPrice) : ""}`);
+    if (e.qty) tags.push(`${e.qty}${unitOf(e) ? " " + unitOf(e) : ""}${e.unitPrice ? " × " + fmt(e.unitPrice) : ""}`);
     // ticked as TikTok Pay Later: bought at TikTok Shop unless another shop is set
     const plt = e.kind === "expense" && plTagOf(e), shop = e.shop || (plt ? "TikTok Shop" : "");
     if (shop && !inBill) tags.push(shopColor(shop) ? {shop} : "จาก " + shop);
@@ -2334,7 +2345,13 @@ $("itmSearch").addEventListener("input", () => renderItems());
 $("itmFrom").addEventListener("change", () => renderItems());
 
 /* ---------- one category's items (วัตถุดิบ / บรรจุภัณฑ์): rename or merge names typed differently ---------- */
-let itmEdit = null, itmOpen = null, itmBusy = false;
+let itmEdit = null, itmOpen = null, itmBusy = false, itmSpec = null;
+const ITM_SIZE_UNITS = ["g", "kg", "ml", "l", "ชิ้น", "ฟอง"];
+function setItemSpec(n, v){
+  const m = {...(settings.itemSpec || {})};
+  if (v) m[n] = {...v, t: Date.now()}; else delete m[n];
+  store.setSetting("itemSpec", m);
+}
 const itmKey = e => (e.note || e.name || "").trim();
 const itmNorm = t => thaiFold(t).toLowerCase().replace(/[\s.,\-_()\/"'“”]+/g, "");
 // each shop keeps its own list: Muan's packaging is not the bangle shop's
@@ -2363,6 +2380,8 @@ async function itmRename(from, to, pool = itmPool()){
   if (sz[from] && !sz[to]) store.setSetting("itemSizes", {...sz, [to]: sz[from]});
   const sk = settings.sizeSkip || [];
   if (sk.includes(from) && !sk.includes(to)) store.setSetting("sizeSkip", [...sk, to]);
+  const spc = settings.itemSpec || {};
+  if (spc[from] && !spc[to]) store.setSetting("itemSpec", {...spc, [to]: spc[from]});
   const nc = settings.noteCats;
   if (nc && nc[from] && !nc[to]) store.setSetting("noteCats", {...nc, [to]: nc[from]});
   const ph = itmPhoto(from);
@@ -2510,7 +2529,8 @@ function renderItems(){
     const stKey = sh => String(sh || "").replace(/\s+/g, "").toLowerCase();
     const byStore = [...new Map(bs.filter(e => e.shop && pieceOf(e) > 0).map(e => [stKey(e.shop), e]).reverse()).values()];
     const multi = byStore.length > 0;
-    const meta = [`ซื้อ ${bs.length} ครั้ง`, `ล่าสุด ${thaiDate(bs[0].date)}`, !multi && pieceOf(bs[0]) > 0 ? each(bs[0]) : "", z ? `ขนาด ${z.size} ${z.unit}` : "ยังไม่ใส่ขนาด", c ? `${fmtC(c.per)}/${c.base}` : "", !multi && shops.length ? shops.join(", ") : ""].filter(Boolean).join(" · ");
+    const sp = specOf(v.name);
+    const meta = [sp ? `⚙ ${[sp.unit ? "หน่วย " + sp.unit : "", sp.size > 0 ? `${sp.size} ${sp.sizeUnit || "g"}/${sp.unit || "ชิ้น"}` : ""].filter(Boolean).join(" ")}` : "", `ซื้อ ${bs.length} ครั้ง`, `ล่าสุด ${thaiDate(bs[0].date)}`, !multi && pieceOf(bs[0]) > 0 ? each(bs[0]) : "", z ? `ขนาด ${z.size} ${z.unit}` : "ยังไม่ใส่ขนาด", c ? `${fmtC(c.per)}/${c.base}` : "", !multi && shops.length ? shops.join(", ") : ""].filter(Boolean).join(" · ");
     const top = el("div", "itm-top"), info = el("div");
     top.append(itmPicBtn(v.name), info); row.append(top);
     info.append(h, el("div", "hint", meta));
@@ -2551,6 +2571,7 @@ function renderItems(){
       itmBusy = false; render();
     });
     acts.append(mv);
+    b(itmSpec === v.name ? "ปิดตั้งค่า" : "⚙ ตั้งค่าหน่วย", () => { itmSpec = itmSpec === v.name ? null : v.name; renderItems(); });
     b(itmOpen === v.name ? "ซ่อนรายการ" : "ดูรายการ", () => { itmOpen = itmOpen === v.name ? null : v.name; renderItems(); });
     info.append(acts);
     if (editing){
@@ -2572,6 +2593,29 @@ function renderItems(){
       inp.addEventListener("keydown", ev => { if (ev.key === "Enter"){ ev.preventDefault(); go(); } });
       f.append(inp, ok, no); row.append(f);
       if (itmEdit.fresh){ itmEdit.fresh = false; setTimeout(() => inp.focus(), 0); }
+    }
+    if (itmSpec === v.name){
+      // one unit and one size for every purchase of this item
+      const f = el("div", "itm-ed itm-spec"), un = document.createElement("input"), sz = document.createElement("input"), su = document.createElement("select");
+      const zz = sizeRaw(bs[0]);
+      un.value = (sp && sp.unit) || bs[0].unit || ""; un.placeholder = "หน่วย เช่น ซอง"; un.setAttribute("list", "itmUnits"); un.setAttribute("aria-label", "หน่วยของ " + v.name);
+      sz.type = "number"; sz.min = "0"; sz.step = "any"; sz.inputMode = "decimal"; sz.placeholder = "ขนาดต่อหน่วย เช่น 200"; sz.setAttribute("aria-label", "ขนาดต่อหน่วยของ " + v.name);
+      sz.value = sp && sp.size > 0 ? sp.size : zz ? zz.size : "";
+      su.append(...ITM_SIZE_UNITS.map(u => opt(u, u))); su.value = (sp && sp.size > 0 && sp.sizeUnit) || (zz && ITM_SIZE_UNITS.includes(zz.unit) ? zz.unit : "g"); su.setAttribute("aria-label", "หน่วยขนาด"); su.style.width = "auto";
+      let dl = $("itmUnits"); if (!dl){ dl = el("datalist"); dl.id = "itmUnits"; document.body.append(dl); }
+      dl.textContent = ""; withAll(freq(entries, e => e.unit), DEF.units).forEach(u => dl.append(opt(u, u)));
+      const ok = el("button", "btn sm primary", "บันทึก"), clr = el("button", "btn sm", "ล้างค่า"); ok.type = clr.type = "button";
+      ok.addEventListener("click", () => {
+        const u = un.value.trim(), z = parseFloat(sz.value);
+        if (!u && !(z > 0)){ un.focus(); return; }
+        setItemSpec(v.name, {...(u ? {unit: u} : {}), ...(z > 0 ? {size: z, sizeUnit: su.value} : {})});
+        itmSpec = null; toast(`ตั้งค่า “${v.name}” แล้ว ทุกรายการของชื่อนี้ใช้ค่านี้`); render();
+      });
+      clr.addEventListener("click", () => { setItemSpec(v.name, null); itmSpec = null; toast(`ล้างค่าที่ตั้งของ “${v.name}” แล้ว`); render(); });
+      clr.hidden = !sp;
+      f.append(el("div", "hint", "ใส่หน่วย (เช่น ซอง) และขนาดต่อหน่วย (เช่น 200 g) ตั้งครั้งเดียว ใช้กับทุกครั้งที่ซื้อรายการนี้ และตอนกรอกรายจ่ายใหม่"), un, sz, su, ok, clr);
+      f.firstChild.style.flexBasis = "100%";
+      row.append(f);
     }
     if (itmOpen === v.name){ const lb = el("div", "list"); entryList(lb, v.xs, "itm"); row.append(lb); }
     box.append(row);
@@ -3281,7 +3325,7 @@ function buys(list){
     const date = [first.date, ...xs.map(x => x.date), saved].filter(Boolean).sort()[0];
     out.push({...first, date, amount: total, ...(q > 0 ? {unitPrice: c2(total / q)} : {}), disc: 0, itemDisc: 0, instOf: xs.length});
   }
-  return out;
+  return out.map(withSpec);
 }
 // the full price of what an installment pays off: all its installments added up, and how many pieces
 function instFull(e){
@@ -3756,6 +3800,12 @@ function fillFromLast(fromShop){
     || zOf(all.find(e => e.size > 0 && (!cu || !e.unit || e.unit === cu)));
   if (zz && (!editing || !$("fSize").value)){ $("fSize").value = zz.size; $("fSizeUnit").value = zz.unit; }
   else if (!zz && !editing) $("fSize").value = "";
+  // the item's own settings always win
+  const sp = specOf(n);
+  if (sp){
+    if (sp.unit) setPick(pk.unit, sp.unit);
+    if (sp.size > 0){ $("fSize").value = sp.size; $("fSizeUnit").value = sp.sizeUnit || "g"; }
+  }
   updateAmount(); showSize();
 }
 onPick(pk.note, () => {
