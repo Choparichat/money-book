@@ -2976,6 +2976,7 @@ function accFlows(P){
     if (e.kind === "income" || (e.kind === "saving" && e.side === "ขาย")) add(k, a, 0); else add(k, 0, a);
   }
   for (const t of transfers.filter(inPeriod)){ const a = Number(t.amount) || 0; add(t.account || "ไม่ระบุ", 0, a); add(t.group || "ไม่ระบุ", a, 0); }
+  for (const b of plBillPays().filter(inPeriod)) add(b.from, 0, b.amount);
   const order = [...accList(), ...cashKeys()];
   return [...m.entries()].sort((a, b) => { const i = order.indexOf(a[0]), j = order.indexOf(b[0]); return (i < 0 ? 99 : i) - (j < 0 ? 99 : j) || (a[0] === "ไม่ระบุ") - (b[0] === "ไม่ระบุ"); });
 }
@@ -2984,7 +2985,7 @@ function accFlows(P){
 // dated after that day, plus the ones of that same day that were recorded after the balance was typed
 // (an app entry's id carries the time it was made). Without a set balance it counts from 0.
 const accBals = () => settings.accBal || {};
-const madeAt = e => /^e[0-9a-z]+$/.test(e.id || "") && e.id.length > 6 ? parseInt(e.id.slice(1, -5), 36) : 0;
+const madeAt = e => e.at ? e.at : /^e[0-9a-z]+$/.test(e.id || "") && e.id.length > 6 ? parseInt(e.id.slice(1, -5), 36) : 0;
 function accBalances(){
   const B = accBals(), m = new Map();
   [...accList(), ...cashKeys(), ...Object.keys(B)].forEach(n => { if (!m.has(n)) m.set(n, {bal: B[n] ? c2(Number(B[n].amt) || 0) : 0, set: B[n], n: 0}); });
@@ -2999,6 +3000,7 @@ function accBalances(){
     add(accFlowKey(e), e.kind === "income" || (e.kind === "saving" && e.side === "ขาย") ? a : -a, e);
   }
   for (const t of transfers){ const a = Number(t.amount) || 0; if (t.account) add(t.account, -a, t); if (t.group) add(t.group, a, t); }
+  for (const b of plBillPays()) add(b.from, -b.amount, b);
   return [...m.entries()].filter(([k, v]) => accList().includes(k) || v.set || v.n);
 }
 let balEdit = ""; // the account whose balance is being typed
@@ -3122,6 +3124,16 @@ function renderAccPanel(P){
 const plTags = () => settings.payLater || {};
 const plPaid = () => settings.payLaterPaid || {};
 const plPaidAmt = (g, v) => v && typeof v === "object" && v.amt != null ? Number(v.amt) : g.total;
+// Paying a bill moves money out of the account it was paid from. The things bought are already expenses,
+// so this only lowers that account's balance and is never counted as a new expense.
+const plBillPays = () => { const gs = new Map(plGroups().map(g => [g.due, g])); return Object.entries(plPaid()).filter(([, v]) => v && v.from)
+  .map(([due, v]) => ({from: v.from, date: v.on || due, at: v.at || 0, amount: c2(gs.has(due) ? plPaidAmt(gs.get(due), v) : Number(v.amt) || 0), due})); };
+const payFromList = () => [...accList(), ...cashKeys().filter(c => !accList().includes(c))];
+function payFromSel(cur){
+  const s = el("select"); s.setAttribute("aria-label", "จ่ายจากบัญชี");
+  s.append(opt("", "ไม่หักบัญชีไหน")); payFromList().forEach(a => s.append(opt(a, a)));
+  if (cur != null) s.value = cur; return s;
+}
 // Ask what was really paid for a bill. TikTok takes off interest when a bill is paid early, so the
 // difference goes in as one expense line on the due date, in the category of the bill's biggest item.
 let plPaying = null; // {due, v}: a pay form left open survives the panel being redrawn by a sync
@@ -3131,12 +3143,15 @@ function plPayForm(g, host, done, where = "list"){
   const f = el("div", "pl-pay"), inp = el("input"); inp.type = "number"; inp.step = "0.01"; inp.inputMode = "decimal"; inp.value = plPaying.v;
   const ok = el("button", "btn sm primary", "บันทึก"), no = el("button", "btn sm", "ยกเลิก"); ok.type = no.type = "button";
   const hint = el("span", "hint");
+  const from = payFromSel(plPaying.from ?? settings.plFrom ?? "");
+  from.addEventListener("change", () => { plPaying.from = from.value; });
   const show = () => { const diff = c2((parseFloat(inp.value) || 0) - g.total); hint.textContent = diff ? `ต่างจากยอดบิล ${diff > 0 ? "+" : ""}${fmt(diff)} บาท แอปจะลงส่วนต่างเป็นรายการปรับยอดให้` : "ตรงกับยอดบิล"; };
   inp.addEventListener("input", () => { plPaying.v = inp.value; show(); }); show();
   no.addEventListener("click", () => { plPaying = null; f.remove(); done && done(false); });
   ok.addEventListener("click", async () => {
     const amt = c2(parseFloat(inp.value)); if (!isFinite(amt) || amt <= 0){ toast("ใส่ยอดที่จ่ายจริง", true); return; }
     const diff = c2(amt - g.total), rec = {amt};
+    if (from.value){ rec.from = from.value; rec.on = todayISO; rec.at = Date.now(); }
     ok.disabled = true;
     try {
       if (diff){
@@ -3148,11 +3163,13 @@ function plPayForm(g, host, done, where = "list"){
       }
       plPaying = null;
       store.setSetting("payLaterPaid", {...plPaid(), [g.due]: rec});
+      if ((settings.plFrom || "") !== from.value) store.setSetting("plFrom", from.value);
       plInstPaid(g, true);
       toast(diff ? `บันทึกว่าจ่าย ${fmt(amt)} บาท และลงส่วนต่าง ${fmt(diff)} บาทแล้ว` : `บันทึกว่าจ่าย ${fmt(amt)} บาทแล้ว`);
     } catch (err){ ok.disabled = false; toast(err.message, true); }
   });
-  f.append(el("label", "", "จ่ายจริงเท่าไร (บาท)"), inp, ok, no, hint); host.append(f); inp.focus(); inp.select();
+  f.append(el("label", "", "จ่ายจริงเท่าไร (บาท)"), inp, el("label", "", "จ่ายจากบัญชี"), from, ok, no, hint,
+    el("span", "hint", "ยอดจะถูกหักจากบัญชีที่เลือก แต่ไม่นับเป็นรายจ่ายใหม่ เพราะของในบิลนับเป็นรายจ่ายไปแล้วตอนซื้อ")); host.append(f); inp.focus(); inp.select();
 }
 async function plUnpay(due){
   const m = {...plPaid()}, v = m[due]; delete m[due];
@@ -3286,6 +3303,16 @@ function renderPayLater(){
     if (!isPaid && plPaying?.due === g.due && plPaying.where === "list"){ ck.checked = true; d.open = true; setTimeout(() => plPayForm(g, d, ok => { if (!ok) ck.checked = false; })); }
     const pa = plPaidAmt(g, paid[g.due]);
     lab.append(ck, document.createTextNode(isPaid && pa !== g.total ? ` จ่ายบิลรอบนี้แล้ว ${fmt(pa)} บาท (บิล ${fmt(g.total)} ส่วนต่าง ${fmt(c2(pa - g.total))})` : ` จ่ายบิลรอบนี้ ${fmt(g.total)} บาทแล้ว`)); d.append(lab);
+    if (isPaid){
+      const v = typeof paid[g.due] === "object" ? paid[g.due] : {amt: g.total}, row = el("div", "pl-pay"), s = payFromSel(v.from || "");
+      s.addEventListener("change", () => {
+        const nv = {...v}; if (s.value){ nv.from = s.value; if (!v.from){ nv.on = todayISO; nv.at = Date.now(); } } else { delete nv.from; delete nv.on; delete nv.at; }
+        store.setSetting("payLaterPaid", {...plPaid(), [g.due]: nv}); if (s.value) store.setSetting("plFrom", s.value);
+        toast(s.value ? `หักค่าบิล ${fmt(pa)} บาทจาก ${s.value} แล้ว` : "ไม่หักค่าบิลจากบัญชีไหนแล้ว");
+      });
+      row.append(el("label", "", "จ่ายจากบัญชี"), s, el("span", "hint", v.from ? `หักจาก ${v.from} เมื่อ ${thaiDate(v.on || g.due)} ไม่นับเป็นรายจ่ายซ้ำ` : "เลือกบัญชีที่ใช้จ่ายบิลนี้ ยอดบัญชีจะลดลงโดยไม่นับเป็นรายจ่ายซ้ำ"));
+      d.append(row);
+    }
     box.append(d);
   });
 }
