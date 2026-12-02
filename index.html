@@ -3140,7 +3140,8 @@ const plPaidAmt = (g, v) => v && typeof v === "object" && v.amt != null ? Number
 // Paying a bill moves money out of the account it was paid from. The things bought are already expenses,
 // so this only lowers that account's balance and is never counted as a new expense.
 const plBillPays = () => { const gs = new Map(plGroups().map(g => [g.due, g])); return Object.entries(plPaid()).filter(([, v]) => v && v.from)
-  .map(([due, v]) => ({from: v.from, date: v.on || due, at: v.at || 0, amount: c2(gs.has(due) ? plPaidAmt(gs.get(due), v) : Number(v.amt) || 0), due})); };
+  // a bill is paid by its due date at the latest: picking the account later for an old bill must not move that payment to today
+  .map(([due, v]) => ({from: v.from, date: v.on && v.on < due ? v.on : due, at: v.on && v.on <= due ? v.at || 0 : 0, amount: c2(gs.has(due) ? plPaidAmt(gs.get(due), v) : Number(v.amt) || 0), due})); };
 // paid bills not yet taken off any account, from around when balances were first set (older ones were already in that balance)
 const plNoFrom = () => { const ds = Object.values(accBals()).map(v => v.date).filter(Boolean).sort(); if (!ds.length) return [];
   const paid = plPaid(); return plGroups().filter(g => paid[g.due] && !(typeof paid[g.due] === "object" && paid[g.due].from) && g.due >= ds[0]); };
@@ -3322,11 +3323,11 @@ function renderPayLater(){
     if (isPaid){
       const v = typeof paid[g.due] === "object" ? paid[g.due] : {amt: g.total}, row = el("div", "pl-pay"), s = payFromSel(v.from || "");
       s.addEventListener("change", () => {
-        const nv = {...v}; if (s.value){ nv.from = s.value; if (!v.from){ nv.on = todayISO; nv.at = Date.now(); } } else { delete nv.from; delete nv.on; delete nv.at; }
+        const nv = {...v}; if (s.value){ nv.from = s.value; if (!v.from){ nv.on = todayISO < g.due ? todayISO : g.due; nv.at = Date.now(); } } else { delete nv.from; delete nv.on; delete nv.at; }
         store.setSetting("payLaterPaid", {...plPaid(), [g.due]: nv}); if (s.value) store.setSetting("plFrom", s.value);
         toast(s.value ? `หักค่าบิล ${fmt(pa)} บาทจาก ${s.value} แล้ว` : "ไม่หักค่าบิลจากบัญชีไหนแล้ว");
       });
-      row.append(el("label", "", "จ่ายจากบัญชี"), s, el("span", "hint", v.from ? `หักจาก ${v.from} เมื่อ ${thaiDate(v.on || g.due)} ไม่นับเป็นรายจ่ายซ้ำ` : "เลือกบัญชีที่ใช้จ่ายบิลนี้ ยอดบัญชีจะลดลงโดยไม่นับเป็นรายจ่ายซ้ำ"));
+      row.append(el("label", "", "จ่ายจากบัญชี"), s, el("span", "hint", v.from ? `หักจาก ${v.from} เมื่อ ${thaiDate(v.on && v.on < g.due ? v.on : g.due)} ไม่นับเป็นรายจ่ายซ้ำ${(accBals()[v.from] || {}).date > (v.on && v.on < g.due ? v.on : g.due) ? " (ก่อนวันที่ตั้งยอดบัญชีนี้ จึงไม่กระทบยอดคงเหลือ)" : ""}` : "เลือกบัญชีที่ใช้จ่ายบิลนี้ ยอดบัญชีจะลดลงโดยไม่นับเป็นรายจ่ายซ้ำ"));
       d.append(row);
     }
     box.append(d);
