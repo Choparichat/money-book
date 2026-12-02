@@ -1252,7 +1252,9 @@ function entryList(box, list, key){
       const hd = el("div", "billrow");
       const bs = billShop(items);
       const ht = el("span", "", `🧾 บิล${bs ? " " + bs : ""} · ${items.length} รายการ${disc ? ` · ลด ${fmt(disc)}` : ""}`); ht.append(el("span", "edit", "✎ แก้"));
-      hd.append(ht, el("span", "num", "รวม " + fmt(net)));
+      // a ไทยช่วยไทย bill also shows its full price, before the government's share
+      const full = items.some(isTct) ? c2(items.reduce((a, x) => a + (isTct(x) ? tctFull(x) : Number(x.amount) || 0), 0)) : 0;
+      hd.append(ht, el("span", "num", "รวม " + fmt(net) + (full ? ` · เต็ม ${fmt(full)}` : "")));
       hd.classList.add("tap"); hd.tabIndex = 0; hd.setAttribute("role", "button"); hd.title = "แตะเพื่อแก้ทั้งบิล";
       const bid = e.billId;
       hd.addEventListener("click", () => { if (selMode){ items.forEach(x => selIds.add(x.id)); render(); } else openBill(bid); }); hd.addEventListener("keydown", ev => { if (ev.key === "Enter") openBill(bid); });
