@@ -917,6 +917,9 @@ let entries = [], partner = [], allEntries = [];
 let transfers = [];
 let settings = {};
 let store = null;
+// work that needs the saved data: run once the store has loaded (it loads before the app starts)
+const afterStoreFns = [];
+const afterStore = f => { if (store) setTimeout(f, 0); else afterStoreFns.push(f); };
 let page = "overall";
 let mode = "month";
 let curYM = todayISO.slice(0,7);
@@ -1588,7 +1591,7 @@ async function renameAccount(from, to){
   else render();
 }
 // กรุงไทย is now called Next (Krungthai's Next app): once, on every device
-setTimeout(() => { if (!settings.renamedNext){ store.setSetting("renamedNext", 1); renameAccount("กรุงไทย", "Next"); } }, 0);
+afterStore(() => { if (!settings.renamedNext){ store.setSetting("renamedNext", 1); renameAccount("กรุงไทย", "Next"); } });
 function renderAccounts(){
   const box = $("accEdit"); if (!box) return;
   box.textContent = "";
@@ -1887,7 +1890,7 @@ const DEF_SRC = ["Make by KBank", "KBank", ...FIRST_SRC.slice(1), "7-11", "อ�
 let CHECK_SRC = [...DEF_SRC];
 const loadSrcs = () => { CHECK_SRC = Array.isArray(settings.checkApps) && settings.checkApps.length ? settings.checkApps : [...DEF_SRC]; };
 // apps added to the default list later also join a list already edited in ตั้งค่า (once each)
-setTimeout(() => {
+afterStore(() => {
   const own = settings.checkApps, done = settings.checkAppsAdded || [];
   const add = ["ออมสิน", "KBank"].filter(a => !done.includes(a));
   if (!add.length) return;
@@ -1898,10 +1901,10 @@ setTimeout(() => {
     store.setSetting("checkApps", l);
   }
   store.setSetting("checkAppsAdded", [...done, ...add]);
-}, 0);
+});
 // Days saved before "*" existed were finished when every app of the first list was ticked. That rule also
 // ticked 7-11/ออมสิน/Kept on a day that only had the first list, so turn those old days into "*" once and drop it.
-setTimeout(() => {
+afterStore(() => {
   if (settings.checkSrcV2) return;
   for (const kind of ["expense", "income"]){
     const m = settings[srcKey(kind)]; if (!m) continue;
@@ -1910,7 +1913,7 @@ setTimeout(() => {
     if (ch) store.setSetting(srcKey(kind), n);
   }
   store.setSetting("checkSrcV2", 1);
-}, 0);
+});
 const ckKey = kind => kind === "income" ? "checkedDaysInc" : "checkedDays";
 const srcKey = kind => kind === "income" ? "checkSrcInc" : "checkSrc";
 // the expense and income pages share one tick list per day: what is ticked on either page shows on both
@@ -4441,13 +4444,41 @@ $("restoreGo").addEventListener("click", () => {
 // Data lives in this browser (localStorage). When connected to a Google Apps Script
 // web app, every change is also queued and sent to the user's Google Sheet, and the
 // sheet's copy is pulled on open, so phone and computer see the same data.
+// The big stores (entries, settings, send queue, save log) outgrew localStorage (about 5 MB for the whole site), so they
+// live in IndexedDB, which has far more room. They are read into memory once before the app starts, so the app keeps
+// reading them at once as before; every change is written through. Copies left in localStorage move over and free their room.
+const BIG_LS = ["money-book-entries", "money-book-settings", "money-book-queue", "money-book-log", "money-book-sizes-keep", "money-book-bad"];
+const lsCache = new Map();
+let lsDb = null;
+async function preloadStore(){
+  try {
+    const db = await new Promise((ok, bad) => { const r = indexedDB.open("money-book", 1); r.onupgradeneeded = () => r.result.createObjectStore("kv"); r.onsuccess = () => ok(r.result); r.onerror = () => bad(r.error); });
+    const got = await new Promise((ok, bad) => { const t = db.transaction("kv"), st = t.objectStore("kv"), o = {}; BIG_LS.forEach(k => { const q = st.get("ls:" + k); q.onsuccess = () => { if (typeof q.result === "string") o[k] = q.result; }; }); t.oncomplete = () => ok(o); t.onerror = () => bad(t.error); });
+    const move = {};
+    for (const k of BIG_LS){
+      let old = null; try { old = localStorage.getItem(k); } catch {}
+      if (k in got) lsCache.set(k, got[k]);
+      else if (old != null){ lsCache.set(k, old); move[k] = old; }
+    }
+    if (Object.keys(move).length) await new Promise((ok, bad) => { const t = db.transaction("kv", "readwrite"), st = t.objectStore("kv"); for (const [k, v] of Object.entries(move)) st.put(v, "ls:" + k); t.oncomplete = ok; t.onerror = () => bad(t.error); });
+    // only once IndexedDB holds them: drop the localStorage copies
+    for (const k of BIG_LS) if (lsCache.has(k)) try { localStorage.removeItem(k); } catch {}
+    lsDb = db;
+  } catch { lsDb = null; lsCache.clear(); }
+}
 function initStore(){
   const KEY = "money-book-entries", CFG = "money-book-sync", Q = "money-book-queue", SET = "money-book-settings";
+  const big = k => lsDb && BIG_LS.includes(k);
+  const dbPut = (k, v) => { try { const t = lsDb.transaction("kv", "readwrite"); if (v == null) t.objectStore("kv").delete("ls:" + k); else t.objectStore("kv").put(v, "ls:" + k);
+    t.onerror = t.onabort = () => { if (v != null) try { localStorage.setItem(k, v); } catch (err){ storeFull(k, err); } }; } catch (err){ storeFull(k, err); } };
   const ls = {
-    get(k, d){ try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
+    get(k, d){ try { const v = big(k) ? lsCache.get(k) : localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
     // a full browser store must never fail quietly: what was not kept would be gone on the next open
-    set(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (err){ storeFull(k, err); return false; } },
-    del(k){ try { localStorage.removeItem(k); } catch {} }
+    set(k, v){
+      if (big(k)){ const str = JSON.stringify(v); lsCache.set(k, str); dbPut(k, str); return true; }
+      try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (err){ storeFull(k, err); return false; }
+    },
+    del(k){ if (big(k)){ lsCache.delete(k); dbPut(k, null); return; } try { localStorage.removeItem(k); } catch {} }
   };
   let fullWarned = 0, isFull = "";
   function storeFull(k, err){
@@ -4563,7 +4594,8 @@ function initStore(){
     // how full this browser's store is, and how many item photos the app holds
     try { let n = 0; for (let i = 0; i < localStorage.length; i++){ const k = localStorage.key(i); n += k.length + (localStorage.getItem(k) || "").length; }
       const pics = Object.keys(settings).filter(k => isPic(k) && settings[k] && settings[k].d).length;
-      $("storeUse").textContent = `พื้นที่ในเบราว์เซอร์ใช้ไป ${Math.min(100, Math.round(n / 52000))}% · รูปสินค้า ${pics} รูป${picsInIdb ? "" : " (เก็บแบบเดิม)"}`; } catch {}
+      let m = 0; lsCache.forEach(v => { m += v.length; });
+      $("storeUse").textContent = `พื้นที่ localStorage ใช้ไป ${Math.min(100, Math.round(n / 52000))}%${lsDb ? ` · ข้อมูลหลักเก็บใน IndexedDB ${(m / 1e6).toFixed(1)} ล้านตัวอักษร` : " · ⚠ ใช้ IndexedDB ไม่ได้ ข้อมูลหลักอยู่ใน localStorage"} · รูปสินค้า ${pics} รูป${picsInIdb ? "" : " (เก็บแบบเดิม)"}`; } catch {}
     const P = store.pending(); box.textContent = "";
     if (!P.length) return;
     const d = document.createElement("details"); d.className = "syncq";
@@ -5123,9 +5155,12 @@ async function initReceiptReader(){
 const setTopH = () => document.documentElement.style.setProperty("--top-h", document.querySelector(".top").offsetHeight + "px");
 setTopH(); window.addEventListener("resize", setTopH);
 try { const p = localStorage.getItem("money-book-page"); if (p && $("page-" + p)) page = p; } catch {}
-initStore();
-initReceiptReader();
-go(page);
+preloadStore().then(() => {
+  initStore();
+  afterStoreFns.splice(0).forEach(f => { try { f(); } catch (err){ console.error(err); } });
+  initReceiptReader();
+  go(page);
+});
 })();
 </script>
 </body>
