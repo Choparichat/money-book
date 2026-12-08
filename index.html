@@ -63,6 +63,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .tabs::-webkit-scrollbar{display:none}
 .tabs button{border:0;background:transparent;padding:8px 12px 10px;cursor:pointer;color:var(--muted);font-weight:500;white-space:nowrap;border-bottom:2px solid transparent}
 .tabs button[aria-selected="true"]{color:var(--fg);border-bottom-color:var(--accent)}
+@media (max-width:600px){.tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;overflow:visible;margin:0 -8px;padding:0 8px}.tabs button{padding:7px 2px 8px;font-size:.88rem;text-align:center}}
 
 main{max-width:1120px;margin:0 auto;padding:16px 16px 110px}
 .page{display:grid;gap:16px}
@@ -86,7 +87,9 @@ main{max-width:1120px;margin:0 auto;padding:16px 16px 110px}
 .fu-check{margin:4px 0 8px}.sa-row{display:grid;gap:6px;padding-top:8px;border-top:1px solid var(--line)}
 .sa-n strong{font-weight:600}.sa-f{display:grid;grid-template-columns:minmax(0,1fr) 70px auto auto;gap:6px;align-items:center}
 .sa-f input,.sa-f select{min-width:0;padding:6px 8px}
-.panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px;display:grid;gap:12px;min-width:0;align-content:start}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px;display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-width:0;align-content:start}
+.page>*,.panel>*{min-width:0}
+table.balt td{vertical-align:top}table.balt td.n{white-space:nowrap;text-align:right}table.balt td.n .btn{margin-top:4px}table.balt td:first-child{overflow-wrap:anywhere}
 .srch input{width:100%;font-size:16px}
 .srch-sum{margin:10px 0 6px}
 .dn-detail{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}
@@ -3084,10 +3087,10 @@ function renderBalances(box){
     td.append(el("div", "hint", sub));
     if (v.skip) td.append(el("div", "hint neg", `มี ${v.skip} รายการ (${fmt(v.skipAmt)} บาท) ที่ใส่ว่า ${k} แต่เลือกจ่ายด้วยบัตร/ผ่อน จึงยังไม่ได้หักจากยอดนี้ ถ้าจ่ายจากบัญชีนี้จริง ให้แก้รายการเป็น โอน/สแกนจ่าย`));
     const amt = el("td", "n" + (v.bal < 0 ? " neg" : "")); amt.append(el("strong", "", (v.bal < 0 ? "−" : "") + fmt(Math.abs(v.bal)) + " บาท"));
-    const bt = el("td", "n"); bt.append(set);
-    tr.append(td, amt, bt); tb.append(tr);
+    amt.append(el("br"), set);
+    tr.append(td, amt); tb.append(tr);
     if (balEdit === k){
-      const fr = el("tr"), fc = el("td"); fc.colSpan = 3;
+      const fr = el("tr"), fc = el("td"); fc.colSpan = 2;
       const f = el("div", "pp-form");
       const inp = el("input"); inp.type = "number"; inp.step = "0.01"; inp.inputMode = "decimal"; inp.placeholder = "0.00"; inp.value = v.bal ? String(v.bal) : "";
       inp.setAttribute("aria-label", "ยอดเงินจริงใน " + k + " ตอนนี้");
@@ -3113,8 +3116,8 @@ function renderBalances(box){
   });
   const ft = el("tr"), fl = el("td"); fl.append(el("strong", "", "รวมทุกบัญชี"));
   const fa = el("td", "n" + (total < 0 ? " neg" : "")); fa.append(el("strong", "", (total < 0 ? "−" : "") + fmt(Math.abs(total)) + " บาท"));
-  ft.append(fl, fa, el("td")); tb.append(ft);
-  t.append(tb); const sc = el("div", "scroll"); sc.append(t); box.append(sc);
+  ft.append(fl, fa); tb.append(ft);
+  t.className = "balt"; t.append(tb); box.append(t);
   box.append(el("p", "hint", "นับเฉพาะรายการที่ใส่ว่าเข้า/จากบัญชีไหน (โอน/สแกนจ่าย หรือเงินสด) และการโอนระหว่างบัญชี ถึงวันนี้ · กด ตั้งยอด เพื่อใส่ยอดจริงจากแอปธนาคารครั้งแรก"));
   box.append(el("div", "cc-h", "เข้า-ออกในช่วงที่เปิดดู"));
 }
