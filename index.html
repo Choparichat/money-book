@@ -4898,6 +4898,9 @@ function initStore(){
 
   showCfg(); idle(); pull();
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") pull(); });
+  // a phone kept open on the app (or restored from memory) still picks up what the computer saved
+  window.addEventListener("pageshow", e => { if (e.persisted) pull(); });
+  setInterval(() => { if (document.visibilityState === "visible") pull(); }, 60000);
   window.addEventListener("online", flush);
 }
 
@@ -5221,6 +5224,53 @@ preloadStore().then(() => {
   initReceiptReader();
   go(page);
 });
+})();
+</script>
+<script>
+/* ---------- new version check ----------
+   Phones (and the home-screen icon) keep the old page in their cache or in memory. Fetch the page straight from
+   the server, and when its code differs from the code running here, load the new one: right away when it is safe
+   (the app just opened or came back to the screen and nothing is being typed), otherwise after a tap on a banner. */
+(() => {
+  const code = d => [...d.querySelectorAll("script:not([src]),style")].map(x => x.textContent).join("\n");
+  const hash = t => { let h = 5381; for (let i = 0; i < t.length; i++) h = (h * 33 + t.charCodeAt(i)) | 0; return (h >>> 0).toString(36) + t.length.toString(36); };
+  const mine = hash(code(document));
+  const url = () => location.pathname + "?v=" + Date.now();
+  // the ?v= that forced the fresh copy is not needed in the address any more
+  if (/[?&]v=\d+/.test(location.search)) try { history.replaceState(null, "", location.pathname + location.hash); } catch {}
+  let checking = false, banner = null;
+  const busy = () => { const a = document.activeElement; return [...document.querySelectorAll("dialog")].some(d => d.open) || (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)); };
+  function load(){ location.replace(url() + location.hash); }
+  function offer(){
+    if (banner) return;
+    banner = document.createElement("button");
+    banner.type = "button";
+    banner.textContent = "มีเวอร์ชันใหม่ของแอป แตะเพื่ออัปเดต";
+    banner.style.cssText = "position:fixed;left:50%;transform:translateX(-50%);bottom:calc(16px + env(safe-area-inset-bottom));z-index:9999;padding:12px 18px;border:0;border-radius:999px;background:var(--accent);color:var(--accent-fg);font:inherit;font-weight:600;box-shadow:0 4px 16px rgba(0,0,0,.25)";
+    banner.addEventListener("click", load);
+    document.body.appendChild(banner);
+  }
+  async function check(auto){
+    if (checking || !navigator.onLine) return;
+    checking = true;
+    try {
+      const r = await fetch(url(), {cache: "no-store"});
+      if (!r.ok) return;
+      const theirs = hash(code(new DOMParser().parseFromString(await r.text(), "text/html")));
+      if (theirs === mine) return;
+      // reload at most once for the same new version, in case the server still hands out the old copy
+      let tried = ""; try { tried = sessionStorage.getItem("money-book-upd") || ""; } catch {}
+      if (auto && tried !== theirs && !busy()){ try { sessionStorage.setItem("money-book-upd", theirs); } catch {} load(); }
+      else offer();
+    } catch {}
+    finally { checking = false; }
+  }
+  if (location.protocol.startsWith("http")){
+    check(true);
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") check(true); });
+    window.addEventListener("pageshow", e => { if (e.persisted) check(true); });
+    setInterval(() => { if (document.visibilityState === "visible") check(false); }, 5 * 60000);
+  }
 })();
 </script>
 </body>
