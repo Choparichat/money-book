@@ -3157,7 +3157,7 @@ function renderAccPanel(P){
   const btn = el("button", "btn sm", "⇄ โอนระหว่างบัญชี"); btn.type = "button";
   const f = el("div", "pp-form"); f.hidden = !trOpen;
   const fld = (label, inp) => { const d = el("div", "field"); d.append(el("label", "", label), inp); return d; };
-  const sel = keep => { const s = el("select"); [...accList(), ...cashKeys().filter(c => !accList().includes(c))].forEach(a => s.append(opt(a, a))); if (keep) s.value = keep; return s; };
+  const sel = keep => { const s = el("select"); payFromList().forEach(a => s.append(opt(a, a))); if (keep) s.value = keep; return s; };
   const from = sel(accList()[1] || accList()[0]), to = sel(accList()[2] || accList()[0]);
   const amt = el("input"); amt.type = "number"; amt.step = "0.01"; amt.inputMode = "decimal"; amt.placeholder = "0.00";
   const date = el("input"); date.type = "date"; date.value = dayPick || todayISO;
@@ -3194,7 +3194,11 @@ const plBillPays = () => { const gs = new Map(plGroups().map(g => [g.due, g])); 
 // paid bills not yet taken off any account, from around when balances were first set (older ones were already in that balance)
 const plNoFrom = () => { const ds = Object.values(accBals()).map(v => v.date).filter(Boolean).sort(); if (!ds.length) return [];
   const paid = plPaid(); return plGroups().filter(g => paid[g.due] && !(typeof paid[g.due] === "object" && paid[g.due].from) && g.due >= ds[0]); };
-const payFromList = () => [...accList(), ...cashKeys().filter(c => !accList().includes(c))];
+// Every account money can move from/to: the list in ตั้งค่า, cash, and any other account already used in
+// an entry, a transfer or a typed balance (e.g. 7-11), so it can be picked here too.
+const payFromList = () => [...new Set([...accList(), ...cashKeys(),
+  ...allEntries.filter(accFlowIn).map(e => e.pay === "เงินสด" ? "" : e.account),
+  ...transfers.flatMap(t => [t.account, t.group]), ...Object.keys(accBals())])].filter(a => a && a !== "ไม่ระบุ");
 function payFromSel(cur){
   const s = el("select"); s.setAttribute("aria-label", "จ่ายจากบัญชี");
   s.append(opt("", "ไม่หักบัญชีไหน")); payFromList().forEach(a => s.append(opt(a, a)));
