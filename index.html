@@ -3043,14 +3043,17 @@ const accBals = () => settings.accBal || {};
 const madeAt = e => e.at ? e.at : /^e[0-9a-z]+$/.test(e.id || "") && e.id.length > 6 ? parseInt(e.id.slice(1, -5), 36) : 0;
 function accBalances(){
   const B = accBals(), m = new Map();
-  [...accList(), ...cashKeys(), ...Object.keys(B)].forEach(n => { if (!m.has(n)) m.set(n, {bal: B[n] ? c2(Number(B[n].amt) || 0) : 0, set: B[n], n: 0}); });
+  // every account in use (7-11 too, even when it is not in the ตั้งค่า list) gets a row once it has entries or a set balance
+  [...payFromList(), ...Object.keys(B)].forEach(n => { if (!m.has(n)) m.set(n, {bal: B[n] ? c2(Number(B[n].amt) || 0) : 0, set: B[n], n: 0, skip: 0, skipAmt: 0}); });
+  const after = (v, e) => e.date && e.date <= todayISO && !(v.set && (e.date < v.set.date || (e.date === v.set.date && !(madeAt(e) > (v.set.at || 0)))));
   const add = (k, a, e) => {
     const v = m.get(k); if (!v || !e.date || e.date > todayISO) return;
     if (v.set && (e.date < v.set.date || (e.date === v.set.date && !(madeAt(e) > (v.set.at || 0))))) return;
     v.bal = c2(v.bal + a); v.n++;
   };
   for (const e of entries){
-    if (!accFlowIn(e)) continue;
+    // paid by card / pay later but naming this account: not taken off, so the row can say so
+    if (!accFlowIn(e)){ const v = e.kind === "expense" && m.get(e.account); if (v && after(v, e)){ v.skip++; v.skipAmt = c2(v.skipAmt + (Number(e.amount) || 0)); } continue; }
     const a = Number(e.amount) || 0;
     add(accFlowKey(e), e.kind === "income" || (e.kind === "saving" && e.side === "ขาย") ? a : -a, e);
   }
@@ -3079,6 +3082,7 @@ function renderBalances(box){
     td.append(accChip(k));
     const sub = v.set ? `ตั้งไว้ ${fmt(v.set.amt)} เมื่อ ${thaiDate(v.set.date)}${v.n ? ` · หลังจากนั้น ${v.n} รายการ` : ""}` : "ยังไม่ได้ตั้งยอด นับจาก 0";
     td.append(el("div", "hint", sub));
+    if (v.skip) td.append(el("div", "hint neg", `มี ${v.skip} รายการ (${fmt(v.skipAmt)} บาท) ที่ใส่ว่า ${k} แต่เลือกจ่ายด้วยบัตร/ผ่อน จึงยังไม่ได้หักจากยอดนี้ ถ้าจ่ายจากบัญชีนี้จริง ให้แก้รายการเป็น โอน/สแกนจ่าย`));
     const amt = el("td", "n" + (v.bal < 0 ? " neg" : "")); amt.append(el("strong", "", (v.bal < 0 ? "−" : "") + fmt(Math.abs(v.bal)) + " บาท"));
     const bt = el("td", "n"); bt.append(set);
     tr.append(td, amt, bt); tb.append(tr);
