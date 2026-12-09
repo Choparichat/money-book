@@ -3651,7 +3651,12 @@ function makeCombo(p, placeholder){
   };
   if (window.visualViewport) visualViewport.addEventListener("resize", fit);
   // a touch on the list keeps the focus (and the keyboard) in the box; scrolling still works
-  list.addEventListener("pointerdown", ev => ev.preventDefault());
+  // and if a phone still takes the focus away while a finger is on the list, the list stays open
+  let touching = false;
+  list.addEventListener("pointerdown", ev => { ev.preventDefault(); touching = true; });
+  const untouch = () => setTimeout(() => { touching = false; }, 0);
+  list.addEventListener("pointerup", untouch); list.addEventListener("pointercancel", untouch);
+  list.addEventListener("touchend", untouch); list.addEventListener("touchcancel", untouch);
   const close = () => { adding = false; list.hidden = true; ci.setAttribute("aria-expanded", "false"); ci.placeholder = placeholder; };
   // focusing clears the box so typing starts a fresh search; the current choice stays as the hint
   const open = () => { if (ci.value) ci.placeholder = ci.value; ci.value = ""; show(true); };
@@ -3666,7 +3671,7 @@ function makeCombo(p, placeholder){
   // Leaving the box keeps what was typed, at once: tapping Save straight after typing must save that text.
   // (Tapping an option does not blur, its pointerdown keeps the focus here.)
   p.commit = () => {
-    if (list.hidden) return;
+    if (list.hidden || touching) return;
     const typed = ci.value.trim(), cur = p.sel.value === NEW ? p.inp.value : (p.sel.selectedOptions[0]?.textContent || "");
     close();
     if (!typed || typed === cur.trim()) return syncCombo(p);
@@ -3674,6 +3679,8 @@ function makeCombo(p, placeholder){
     choose(hit || {add: typed});
   };
   ci.addEventListener("blur", p.commit);
+  // the list was kept open after the box lost focus: a touch anywhere else closes it
+  document.addEventListener("pointerdown", ev => { if (!list.hidden && document.activeElement !== ci && !wrap.contains(ev.target)) p.commit(); }, true);
   syncCombo(p);
 }
 pk.note.thumb = v => (itmPhoto(v) || {}).d;
