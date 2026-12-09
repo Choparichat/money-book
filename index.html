@@ -279,8 +279,8 @@ input,select,textarea{background:var(--bg);border:1px solid var(--line);border-r
 .pick{display:grid;gap:6px;position:relative}
 .sr-sel{position:absolute!important;left:0;top:0;width:1px!important;height:1px!important;opacity:0;pointer-events:none}
 .combo{position:relative}
-.combo .ci{width:100%;padding-right:34px;background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);background-position:calc(100% - 18px) 55%,calc(100% - 13px) 55%;background-size:5px 5px;background-repeat:no-repeat}
-.combo .cl{position:absolute;z-index:30;left:0;right:0;top:calc(100% + 4px);max-height:260px;overflow:auto;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.25);padding:4px}
+.combo .ci{scroll-margin-top:44px;width:100%;padding-right:34px;background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);background-position:calc(100% - 18px) 55%,calc(100% - 13px) 55%;background-size:5px 5px;background-repeat:no-repeat}
+.combo .cl{position:absolute;z-index:30;left:0;right:0;top:calc(100% + 4px);max-height:260px;overflow:auto;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.25);padding:4px;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y}
 .combo .opt{padding:9px 10px;border-radius:7px;cursor:pointer;font-size:.95rem}
 .combo .opt.act,.combo .opt:hover{background:var(--sunk)}
 .combo .opt.cur{font-weight:600}
@@ -3631,12 +3631,27 @@ function makeCombo(p, placeholder){
         if (src){ im.src = src; im.alt = ""; im.loading = "lazy"; }
         r.prepend(im);
       }
-      r.addEventListener("pointerdown", ev => { ev.preventDefault(); choose(it); });
+      // pick on click, not on pointerdown: a finger that swipes to scroll the list must not pick the row it started on
+      r.addEventListener("click", () => choose(it));
       list.append(r);
     });
     act = q && items.length ? 0 : -1; paint();
     list.hidden = false; ci.setAttribute("aria-expanded", "true");
+    fit();
   };
+  // keep the list above the phone keyboard, so every row can be scrolled into view
+  const fit = () => {
+    if (list.hidden) return;
+    const vv = window.visualViewport, bottom = () => vv ? vv.offsetTop + vv.height : innerHeight;
+    const cap = list.classList.contains("pics") ? 360 : 260;
+    let room = bottom() - list.getBoundingClientRect().top - 8;
+    // too little room under the box (keyboard up, box low on the screen): move the box up first
+    if (room < Math.min(cap, 220)){ ci.scrollIntoView({block: "start"}); room = bottom() - list.getBoundingClientRect().top - 8; }
+    list.style.maxHeight = Math.max(120, Math.min(cap, Math.floor(room))) + "px";
+  };
+  if (window.visualViewport) visualViewport.addEventListener("resize", fit);
+  // a touch on the list keeps the focus (and the keyboard) in the box; scrolling still works
+  list.addEventListener("pointerdown", ev => ev.preventDefault());
   const close = () => { adding = false; list.hidden = true; ci.setAttribute("aria-expanded", "false"); ci.placeholder = placeholder; };
   // focusing clears the box so typing starts a fresh search; the current choice stays as the hint
   const open = () => { if (ci.value) ci.placeholder = ci.value; ci.value = ""; show(true); };
